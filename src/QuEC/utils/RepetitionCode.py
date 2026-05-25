@@ -2,6 +2,9 @@ from __future__ import annotations
 from typing import Dict, Optional, Tuple, Union
 import numpy as np
 
+from pathlib import Path
+from IPython.display import display, Image
+
 from qiskit import QuantumCircuit, QuantumRegister, ClassicalRegister
 from qiskit.quantum_info import (Statevector, DensityMatrix, Operator, state_fidelity,)
 np.set_printoptions(precision=3, suppress=True)
@@ -388,6 +391,146 @@ def build_shor_demo_circuit(error_qubit: Optional[int]=None, pauli_error: str="I
     if decode:
         qc.compose(build_shor_9qubit_decoder(), inplace=True)
     return qc
+
+
+# =============== SECTION-6: success probability formulas ===========================
+
+def shor_success_probability_single_qubit_pauli_noise(p: float)->float:
+    """
+    compute success probability of the 9qubit shor code under simple Pauli noise
+    :param p: error probability per physical qubit
+    :return: success probability
+    ValueError: if p is not between 0 and 1
+
+    NOTE: each of the 9 physical qubits independently suffers a pauli error with probability p.
+          the shor code corrects any single-qubit pauli error.
+          the case should be, no error OR exactly one error
+    Formula: p_success = (1-p)^9 + 9p(1-p)^8
+    """
+    if not 0<=p<=1:
+        raise ValueError("p must be between 0 and 1")
+    return float((1-p)**9 + 9*p*(1-p)**8)
+
+def unencoded_success_probability(p: float)->float:
+    """
+    compute success probability of an unencoded single qubit.  if a qubit suffers an error with probability p, then it is unaffected with probability, 1-p.
+    :param p: error probability
+    :return: success probability without error correction
+    """
+    if not 0<=p<=1:
+        raise ValueError("p must be between 0 and 1")
+    return float(1-p)
+
+def does_shor_code_help(p:float)->float:
+    """
+    check whether the shor code helps under the simple independent pauli noise model
+    :param p: error probability per physical qubit
+    :return: bool, true if encoded success probabiliy is greater than unencoded succes probability
+    """
+    return shor_success_probability_single_qubit_pauli_noise(p) > unencoded_success_probability(p)
+
+# =============== SECTION-7: simulation helpers ===========================
+
+def simulate_statevector(circuit:QuantumCircuit, initial_state: Optional[Statevector] = None)->Statevector:
+    """
+    Simulate a circuit using statevector evolution
+    :param circuit: Quantum Circuit to simulate
+    :param initial_State: Statevector or None, if None then use |000....0>
+    :return: final statevector
+    """
+    if initial_state is None:
+        initial_state = Statevector.from_label("0"*circuit.num_qubits)
+    return initial_state.evolve(circuit)
+
+def prepare_logical_input_circuit(alpha:complex, beta:complex, num_qubits:int)->QuantumCircuit:
+    """
+     create a circuit that prepares alpha|0> + beta|1> on qubit 0, other qubits remain in |0>
+    :param alpha: amplitude of |0>
+    :param beta: amplitude of |1>
+    :param num_qubits: total number of qubits in teh circuit
+    :return: state-preparation circuit
+    """
+    alpha, beta = normalize_amplitudes(alpha, beta)
+    qc = QuantumCircuit(num_qubits, name= "logical input")
+    qc.initialize([alpha, beta], 0)
+    return qc
+
+def build_full_shor_state_preparation(alpha:complex, beta:complex)->QuantumCircuit:
+    """
+    prepare alpha|0_L> + beta|1_L> using the 9 qubit shor encoder
+    :param alpha: Logical |0> amplitude
+    :param beta: Logical |1> amplitude
+    :return: ciccuit that prepares the encoded shor code
+    """
+    qc = QuantumCircuit(9, name="prepare encoded shor state")
+    alpha, beta = normalize_amplitudes(alpha, beta)
+    qc.initialize([alpha, beta], 0)
+    qc.compose(build_shor_9qubit_encoder(), inplace=True)
+    return qc
+
+# =============== SECTION-8: circuit visualization helpers ===========================
+
+def draw_circuit_text(circuit:QuantumCircuit, title:Optional[str]=None)->None:
+    """
+    print a qunatum circuit using qiskit's text drawer. This is usefuk when working in terminals or when you want a quick lightweight visualization
+    :param circuit: circuit to draw
+    :param title: optional title
+    :return: none
+    """
+    if title is not None:
+        print(f"\n{title}")
+        print("-"*len(title))
+    print(circuit.draw(output="text"))
+
+def draw_circuit_mpl(circuit:QuantumCircuit, title:Optional[str]=None, fold: int=-1, scale:float=0.8):
+    """
+    draw a qunatum circuit using qiskit's matplotlib drawer. This is useful inside jupyter notebooks because it creates a clean visual circuit diagramn
+    :param circuit: circuit to visualize
+    :param title: optional title printed above the circuit
+    :param fold: controls circuit line wrapping, use -1 to avoid folding
+    :param scale: scale factor for the circuit drawign
+    :return: matplotlib figure object
+    """
+    if title is not None:
+        print(f"\n{title}")
+        print("-" * len(title))
+    fig = circuit.draw(output="mpl", fold=fold, scale=scale)
+    display(fig)
+    return fig
+
+def save_circuit_png(circuit:QuantumCircuit, filename:str, output_dir: str="figures", fold=-1, scale:float=0.8)->Path:
+    """
+    save a quantum circuit as png, helpfulc especially for github readme.md files
+    :param circuit:
+    :param filename:
+    :param output_dir:
+    :param fold:
+    :param scale:
+    :return:
+    """
+    output_path = Path(output_dir)
+    output_path.mkdir(parents=True, exist_ok=True)
+
+    if not filename.endswith(".png"):
+        filename += ".png"
+    file_path = output_path / filename
+    circuit.draw(output="mpl", filename=str(file_path), fold=fold, scale=scale)
+
+    print(f"Saved circuit image to: {file_path}")
+
+    return file_path
+
+def save_and_display_circuit_png(circuit: QuantumCircuit,filename: str,output_dir: str = "figures",title: Optional[str] = None,fold: int = -1,scale: float = 0.8) -> Path:
+    if title is not None:
+        print(f"\n{title}")
+        print("-" * len(title))
+    file_path = save_circuit_png(circuit=circuit,filename=filename,output_dir=output_dir,fold=fold,scale=scale)
+    display(Image(filename=str(file_path)))
+    return file_path
+
+def generate_readme_image_markdown(image_path: Union[str, Path],alt_text: str) -> str:
+    image_path = Path(image_path).as_posix()
+    return f"![{alt_text}]({image_path})"
 
 
 
